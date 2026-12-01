@@ -1,0 +1,5 @@
+method,role,mpjpe_mm,pa_mpjpe_mm,delta_mpjpe_vs_reference_mm,delta_pa_mpjpe_vs_reference_mm,mpjpe_improvement_vs_reference_pct,pa_mpjpe_improvement_vs_reference_pct
+Pre-trained F,frozen domain-gap context,251.1749,131.2251,,,,
+w/o Continuous Adaptation,paper reference,114.7081,71.1862,0.0000,0.0000,0.0000,0.0000
+w/o Motion Discretization,paper ablation,111.1262,69.0474,-3.5819,-2.1388,3.1226,3.0045
+Ours Full,complete OTTPA,111.1338,69.1597,-3.5743,-2.0265,3.1160,2.8467

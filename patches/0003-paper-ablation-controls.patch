@@ -1,0 +1,159 @@
+diff --git a/core/base.py b/core/base.py
+--- a/core/base.py
++++ b/core/base.py
+@@ -67,6 +67,14 @@
+         self.model = nn.DataParallel(self.model)
+         
+         self.teacher_decay = cfg.TRAIN.teacher_decay
++        self.reset_each_block = os.environ.get(
++            "OTTPA_RESET_EACH_BLOCK", "0"
++        ).strip().lower() in {"1", "true", "yes"}
++        self.disable_motion_discretization = os.environ.get(
++            "OTTPA_DISABLE_MOTION_DISCRETIZATION", "0"
++        ).strip().lower() in {"1", "true", "yes"}
++        if self.disable_motion_discretization:
++            cfg.TRAIN.anchor_loss_weight = 0.0
+         self.loss = get_loss()
+ 
+         path_motion_stats = os.path.join(PATH_ASSETS, 'pretrained_models', 'motionnet_stats')       
+@@ -148,8 +156,18 @@
+     def run(self):
+         dataloader = tqdm(self.hmr_dataloader)
+         block_profile = []
++        logger.info(
++            f"Paper ablation controls: reset_each_block={self.reset_each_block} "
++            f"disable_motion_discretization={self.disable_motion_discretization}"
++        )
+         for i, (inputs, targets, meta_info) in enumerate(dataloader):
+             self.model = self.model.module
++            if self.reset_each_block:
++                self.model.load_weights(self.pre_trained_weight)
++                self.model.set_teacher_and_pretrained(
++                    set_pretrained=True,
++                    set_teacher=True,
++                )
+ 
+             torch.cuda.synchronize()
+             torch.cuda.reset_peak_memory_stats()
+@@ -388,7 +406,13 @@
+             inputs = {'poses':batch_seq_hmrnet_zup}
+ 
+ 
+-            replay_inputs = self.get_replay_inputs(num_samples=4,model_to_use='pretrained', codebook_to_use='pretrained')
++            replay_inputs = None
++            if not self.disable_motion_discretization:
++                replay_inputs = self.get_replay_inputs(
++                    num_samples=4,
++                    model_to_use='pretrained',
++                    codebook_to_use='pretrained',
++                )
+ 
+             
+             loss_dict, mdnet_out  = mnet_adaptation_batch(inputs, replay_inputs, batch_meta_info,
+@@ -399,10 +423,20 @@
+         
+ 
+             list_loss_mnet_reconst.append(loss_dict['loss_reconst'])
+-            list_loss_mnet_reconst_replay.append(loss_dict['loss_reconst_replay'])
++            if replay_inputs is not None:
++                list_loss_mnet_reconst_replay.append(
++                    loss_dict['loss_reconst_replay']
++                )
+ 
+             
+-            self.model(mdnet_out["encoder_out"][batch_size:], 'update_codebook', codebook_to_use='student', mu=None, verbose=False)
++            if replay_inputs is not None:
++                self.model(
++                    mdnet_out["encoder_out"][batch_size:],
++                    'update_codebook',
++                    codebook_to_use='student',
++                    mu=None,
++                    verbose=False,
++                )
+ 
+ 
+ 
+@@ -428,7 +462,11 @@
+ 
+             
+         loss_mnet_reconst = np.array(list_loss_mnet_reconst).mean()
+-        loss_mnet_reconst_replay = np.array(list_loss_mnet_reconst_replay).mean()
++        loss_mnet_reconst_replay = (
++            np.array(list_loss_mnet_reconst_replay).mean()
++            if list_loss_mnet_reconst_replay
++            else 0.0
++        )
+         
+ 
+         if verbose:
+diff --git a/core/utils.py b/core/utils.py
+--- a/core/utils.py
++++ b/core/utils.py
+@@ -266,11 +266,14 @@
+     feat_x, batch_global_tra, batch_global_rotz_angle =  motion_normalizer.normalize_and_return_global(feat_x,verbose=verbose)
+ 
+ 
+-    feat_replay = replay_inputs['out_feat']
+-    feat_replay = set_vel_traj_local_to_zero(feat_replay)
+-
+-    feat_x = torch.cat([feat_x, feat_replay], dim=0)
+-    meta_info['mask'] = torch.cat([meta_info['mask'], replay_inputs['mask']], dim=0)
++    if replay_inputs is not None:
++        feat_replay = replay_inputs['out_feat']
++        feat_replay = set_vel_traj_local_to_zero(feat_replay)
++        feat_x = torch.cat([feat_x, feat_replay], dim=0)
++        meta_info['mask'] = torch.cat(
++            [meta_info['mask'], replay_inputs['mask']],
++            dim=0,
++        )
+ 
+     if verbose:
+         print("feat_x", feat_x.shape)#[64, 16, 199]
+@@ -288,7 +291,11 @@
+     out_feat = motion_net_out['decoder_out']
+     out_feat = set_vel_traj_local_to_zero(out_feat)
+     
+-    pt_part = out_feat.shape[0]//2
++    pt_part = (
++        out_feat.shape[0] // 2
++        if replay_inputs is not None
++        else batch_size
++    )
+     
+     #get D(z) poses
+     recov_pose_denoised = recover_from_mnet_output(motion_normalizer, 
+@@ -299,11 +306,16 @@
+     
+     
+     #get D(code) poses 
+-    recov_pose_anchor = recover_from_mnet_output(motion_normalizer,
+-                                                out_feat[pt_part:pt_part+batch_size],#
+-                                                batch_global_tra=batch_global_tra,
+-                                                batch_global_rotz_angle=batch_global_rotz_angle,
+-                                                seq_world2cam=meta_info['T_w2c'])
++    if replay_inputs is not None:
++        recov_pose_anchor = recover_from_mnet_output(
++            motion_normalizer,
++            out_feat[pt_part:pt_part+batch_size],
++            batch_global_tra=batch_global_tra,
++            batch_global_rotz_angle=batch_global_rotz_angle,
++            seq_world2cam=meta_info['T_w2c'],
++        )
++    else:
++        recov_pose_anchor = recov_pose_denoised
+ 
+         
+     save_pose_denoised = axis_angle_to_6d(recov_pose_denoised).view(batch_size,seqlen,144)
+@@ -339,7 +351,11 @@
+ 
+     return_loss = {}
+     return_loss["loss_reconst"] = batch_T_reconst_cost[:batch_size].mean().item()
+-    return_loss["loss_reconst_replay"] = batch_T_reconst_cost[batch_size:].mean().item()
++    return_loss["loss_reconst_replay"] = (
++        batch_T_reconst_cost[batch_size:].mean().item()
++        if replay_inputs is not None
++        else 0.0
++    )
+ 
+ 
+     loss.backward()

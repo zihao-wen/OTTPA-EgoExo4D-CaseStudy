@@ -1,0 +1,63 @@
+DATASET:
+  cam_keys:
+  - cam03
+  detection_2d: openpose
+  dir_lmdb: data/EgoExo/lmdb
+  dir_misc: data/EgoExo/misc
+  dir_root: data/EgoExo
+  end_frame_exclusive: null
+  online_batch_size: 160
+  start_frame: null
+  take_intervals:
+    70b452ff-ae15-4177-98ee-9cb8389e8f79:
+    - 0
+    - 2187
+    10fbe798-2bdb-4d5b-8bbd-00a5f49fd391:
+    - 2
+    - 2616
+    1789c39f-b302-48b4-9fa5-8716cfbfd43f:
+    - 0
+    - 1116
+    7ec74e0a-e711-4955-9e66-b4ea17fd439f:
+    - 0
+    - 1818
+    38422f88-2862-4202-8d4c-9fe0ef1e021f:
+    - 0
+    - 2560
+  take_uids:
+  - 70b452ff-ae15-4177-98ee-9cb8389e8f79
+  - 10fbe798-2bdb-4d5b-8bbd-00a5f49fd391
+  - 1789c39f-b302-48b4-9fa5-8716cfbfd43f
+  - 7ec74e0a-e711-4955-9e66-b4ea17fd439f
+  - 38422f88-2862-4202-8d4c-9fe0ef1e021f
+  test_list:
+  - EgoExo
+  workers: 8
+  participant_uid: 320
+HMR:
+  weight_path: assets/pretrained_models/hmr_basemodel.pt
+MNET:
+  code_dim: 512
+  frame_stride: 2
+  mu: 0.999
+  nb_code: 512
+  num_quantizers: 3
+  seq_len: 16
+  weight_path: assets/pretrained_models/motionnet.pth
+TEST:
+  batch_size: 32
+  eval: true
+TRAIN:
+  anchor_loss_weight: 0.3
+  joint_loss_weight: 0.0
+  lr: 5.0e-05
+  min_lr: 1.0e-06
+  motion_loss_weight: 1.0
+  optimizer: adam
+  pose_loss_weight: 1.0
+  prior_loss_weight: 0.0
+  proj_loss_weight: 0.1
+  scheduler: cosine
+  shape_loss_weight: 0.001
+  teacher_decay: 0.95
+  total_cycle: 12

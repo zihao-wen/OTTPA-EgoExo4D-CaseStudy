@@ -1,0 +1,51 @@
+diff --git a/core/base.py b/core/base.py
+index 3d41dcc..b926fac 100644
+--- a/core/base.py
++++ b/core/base.py
+@@ -1,5 +1,7 @@
+ import os
+ import copy
++import json
++import time
+ import numpy as np
+ from tqdm import tqdm
+ import torch
+@@ -145,8 +147,13 @@ class Adaptater:
+ 
+     def run(self):
+         dataloader = tqdm(self.hmr_dataloader)
++        block_profile = []
+         for i, (inputs, targets, meta_info) in enumerate(dataloader):
+             self.model = self.model.module
++
++            torch.cuda.synchronize()
++            torch.cuda.reset_peak_memory_stats()
++            block_started = time.perf_counter()
+         
+             update_parameters_teacher_from_student(teacher=self.model.hmr_net_teacher, model=self.model.hmr_net, decay=self.teacher_decay)
+             copy_parameters_teacher_to_student(teacher=self.model.hmr_net_teacher, model=self.model.hmr_net)
+@@ -175,6 +182,24 @@ class Adaptater:
+                     self.summarize(cycle, output_per_seq=False, verbose = verbose)
+ 
+             self.frame_start_pt += self.online_dict_length
++            torch.cuda.synchronize()
++            elapsed = time.perf_counter() - block_started
++            peak_memory_mb = torch.cuda.max_memory_allocated() / (1024 ** 2)
++            block_profile.append({
++                'block_index': i,
++                'frame_count': int(self.online_dict_length),
++                'seconds': float(elapsed),
++                'peak_memory_mb': float(peak_memory_mb),
++            })
++            logger.info(
++                f"Profile block={i} frames={self.online_dict_length} "
++                f"seconds={elapsed:.3f} peak_mb={peak_memory_mb:.1f}"
++            )
++
++        profile_path = os.path.join(cfg.output_dir, 'block_profile.json')
++        with open(profile_path, 'w', encoding='utf-8') as handle:
++            json.dump(block_profile, handle, indent=2)
++            handle.write('\n')
+ 
+ 
+ 

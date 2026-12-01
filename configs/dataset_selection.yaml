@@ -1,0 +1,33 @@
+participant_uid: 320
+scenario: Basketball
+detector_2d: openpose
+segments:
+  - take_name: uniandes_basketball_002_10
+    take_uid: 70b452ff-ae15-4177-98ee-9cb8389e8f79
+    camera: cam03
+    start_frame: 0
+    end_frame_exclusive: 2187
+  - take_name: uniandes_basketball_002_11
+    take_uid: 10fbe798-2bdb-4d5b-8bbd-00a5f49fd391
+    camera: cam03
+    start_frame: 2
+    end_frame_exclusive: 2616
+  - take_name: uniandes_basketball_002_12
+    take_uid: 1789c39f-b302-48b4-9fa5-8716cfbfd43f
+    camera: cam03
+    start_frame: 0
+    end_frame_exclusive: 1116
+  - take_name: uniandes_basketball_002_13
+    take_uid: 7ec74e0a-e711-4955-9e66-b4ea17fd439f
+    camera: cam03
+    start_frame: 0
+    end_frame_exclusive: 1818
+  - take_name: uniandes_basketball_002_14
+    take_uid: 38422f88-2862-4202-8d4c-9fe0ef1e021f
+    camera: cam03
+    start_frame: 0
+    end_frame_exclusive: 2560
+notes: >-
+  UID 320 train-split basketball take concatenation; one exocentric camera;
+  interval endpoints are bounded by intersection of pseudo-GT and OpenPose
+  coverage. _9 is excluded because it is absent from washed_trainval.txt.

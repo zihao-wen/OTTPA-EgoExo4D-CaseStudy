@@ -1,0 +1,52 @@
+{
+  "output": "experiments/egoexo4d_basketball_uid320_cam03/videos/comparison_3d_demo_60s.mp4",
+  "width": 1920,
+  "height": 1440,
+  "fps": 15.0,
+  "frame_count": 900,
+  "duration_seconds": 60.0,
+  "frame_step": 2,
+  "segments": [
+    {
+      "label": "FRONT",
+      "start_frame": 0,
+      "end_frame_exclusive": 600,
+      "frame_count": 300,
+      "video_time_range": {
+        "start_seconds": 0.0,
+        "end_seconds": 20.0
+      }
+    },
+    {
+      "label": "BEST IMPROVEMENT",
+      "start_frame": 6240,
+      "end_frame_exclusive": 6840,
+      "frame_count": 300,
+      "video_time_range": {
+        "start_seconds": 208.0,
+        "end_seconds": 228.0
+      }
+    },
+    {
+      "label": "END",
+      "start_frame": 9617,
+      "end_frame_exclusive": 10217,
+      "frame_count": 300,
+      "video_time_range": {
+        "start_seconds": 320.56666666666666,
+        "end_seconds": 340.56666666666666
+      }
+    }
+  ],
+  "source_video_frames_included": false,
+  "panels": {
+    "top_left": "Baseline 3D error heatmap",
+    "top_right": "Ours OTTPA 3D error heatmap",
+    "bottom_left": "PA-MPJPE error difference",
+    "bottom_right": "MPJPE error difference"
+  },
+  "sha256": "fb6ea0f465414848e0523e600df5f6084689b5fd1ac37b7bf41e38f0333dd63f",
+  "size_bytes": 4453977,
+  "codec": "H.264/libx264",
+  "crf": 22
+}

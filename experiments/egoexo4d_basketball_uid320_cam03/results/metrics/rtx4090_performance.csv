@@ -1,0 +1,5 @@
+run,blocks,frames,block_seconds_mean,block_seconds_p95,block_seconds_max,latency_ms_per_frame_mean,latency_ms_per_frame_p95,throughput_frames_per_second,peak_memory_mb_max
+frozen_baseline,64,10217,0.1481,0.1542,0.6543,0.9281,1.0223,1077.8500,933.6
+ottpa_adapted,64,10217,14.6605,15.8702,21.6407,91.8337,99.1885,10.8892,3968.2
+w/o_continuous_adaptation,64,10217,15.3284,17.3808,20.7258,96.0002,108.6300,10.4147,3970.0
+w/o_motion_discretization,64,10217,15.4124,17.6837,23.7044,96.5334,110.5232,10.3580,3968.2

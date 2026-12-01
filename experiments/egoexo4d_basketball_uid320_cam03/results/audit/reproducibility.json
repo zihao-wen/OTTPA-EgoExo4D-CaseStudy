@@ -1,0 +1,13 @@
+{
+  "primary_frame_count": 10217,
+  "repeat_frame_count": 10217,
+  "primary_mpjpe_mm": 111.13376731271437,
+  "repeat_mpjpe_mm": 111.25615097401345,
+  "repeat_minus_primary_mpjpe_mm": 0.12238366129908229,
+  "primary_pa_mpjpe_mm": 69.1597104915915,
+  "repeat_pa_mpjpe_mm": 69.30916501725036,
+  "repeat_minus_primary_pa_mpjpe_mm": 0.14945452565886796,
+  "max_abs_per_frame_mpjpe_delta_mm": 234.9553680419922,
+  "max_abs_per_frame_pa_mpjpe_delta_mm": 128.05731201171875,
+  "same_frame_count": true
+}

@@ -1,0 +1,456 @@
+diff --git a/dataset/EgoExo/dataset.py b/dataset/EgoExo/dataset.py
+index a6a7f87..ffca49a 100644
+--- a/dataset/EgoExo/dataset.py
++++ b/dataset/EgoExo/dataset.py
+@@ -5,6 +5,7 @@ import json
+ import cv2
+ import copy
+ import subprocess
++import tempfile
+ from tqdm import tqdm
+ import pandas as pd
+ import lmdb, io
+@@ -14,6 +15,14 @@ from PIL import Image
+ 
+ from core.logger import logger
+ from dataset.base_dataset import BaseDataset
++from dataset.EgoExo.selection import (
++    filter_frame_paths,
++    frame_number_from_path,
++    local_frame_number,
++    select_requested_takes,
++    selected_frame_bounds,
++    validate_frame_window,
++)
+ 
+ from utils.funcs_utils import process_bbox, get_video_start_end_indices
+ from utils.cfg import cfg
+@@ -101,7 +110,27 @@ class EgoExo(BaseDataset):
+             if take_temp and 'bouldering' not in take_temp['take_name']:
+                 self.takes_metadata[take_uid] = take_temp
+         
+-        self.takes_metadata = dict(sorted(self.takes_metadata.items(), key=lambda item: item[0]))          
++        self.takes_metadata = dict(sorted(self.takes_metadata.items(), key=lambda item: item[0]))
++        self.takes_metadata = select_requested_takes(
++            self.takes_metadata,
++            getattr(cfg.DATASET, "take_uids", []),
++        )
++        self.start_frame = getattr(cfg.DATASET, "start_frame", None)
++        self.end_frame_exclusive = getattr(
++            cfg.DATASET,
++            "end_frame_exclusive",
++            None,
++        )
++        validate_frame_window(self.start_frame, self.end_frame_exclusive)
++        interval_requested = (
++            self.start_frame is not None or self.end_frame_exclusive is not None
++        )
++        if interval_requested and (
++            len(self.takes_metadata) != 1 or len(cfg.DATASET.cam_keys) != 1
++        ):
++            raise ValueError(
++                "frame bounds require exactly one selected take and one camera"
++            )
+         
+         if load_data:  
+             self.datalist, self.seq_names, self.seq_start_end_idx =  self.load_data()
+@@ -133,7 +162,7 @@ class EgoExo(BaseDataset):
+             take_meta = self.takes_metadata[take_uid]
+             take_name = take_meta["take_name"]
+    
+-            for cam_key in ["cam01","cam02","cam03","cam04"]:#                
++            for cam_key in cfg.DATASET.cam_keys:
+                 print(take_name, cam_key)
+                 cur_seq_tag = f"{take_name}_{cam_key}"
+                 if cur_seq_tag in list_existing_keys:
+@@ -154,6 +183,21 @@ class EgoExo(BaseDataset):
+ 
+                 image_names = glob.glob(os.path.join(self.root_undistorted_images, take_name, cam_key, "*.jpg"))
+                 image_names.sort()
++                available_frames = [
++                    frame_number_from_path(path) for path in image_names
++                ]
++                if available_frames:
++                    interval_start, interval_end = selected_frame_bounds(
++                        min(available_frames),
++                        max(available_frames) + 1,
++                        self.start_frame,
++                        self.end_frame_exclusive,
++                    )
++                    image_names = filter_frame_paths(
++                        image_names,
++                        interval_start,
++                        interval_end,
++                    )
+ 
+                 for idx in tqdm(range(len(image_names))):
+                     key_byte = image_names[idx].split("/")[-1][:-4].encode('ascii')
+@@ -195,7 +239,7 @@ class EgoExo(BaseDataset):
+                 pose_json = json.load(open(path_pose_json))
+                 camera_json = json.load(open(path_camera_json))
+                             
+-                for camera_key in ["cam01","cam02","cam03","cam04"]:
++                for camera_key in cfg.DATASET.cam_keys:
+                     take_meta = self.takes_metadata[take_uid]
+                     base_directory = os.path.join(self.root_dir, take_meta["root_dir"])
+                     try:
+@@ -210,37 +254,96 @@ class EgoExo(BaseDataset):
+                     
+                     take_name=take_meta["take_name"]
+                     dir_to_save = os.path.join(self.root_undistorted_images, take_name, camera_key)
+-                    if os.path.exists(dir_to_save):
+-                        continue
+-                    
+                     if f"{take_name}_{camera_key}" not in self.list_valid_take_name_cam:
+                         print("pass not in valid list", f"{take_name}_{camera_key}")
+                         continue
+ 
+                     print(f"{take_name}_{camera_key}")
+-                    
+-                    os.makedirs(dir_to_save, exist_ok=True)
+-                    local_dir=os.path.join(self.root_undistorted_images, "temp")
+-                    if os.path.exists(local_dir):
+-                        subprocess.run(["rm", "-rf", local_dir])
+-
+-                    convert_video_to_images(local_path, local_dir, 30)
+                     frame_with_pose = [int(k) for k in list(pose_json.keys())]
+                     frame_with_pose.sort()
+-                    
+-                    for iid in tqdm(range(frame_with_pose[0], frame_with_pose[-1]+1)):
+-                        cpath_img = os.path.join(local_dir, f"frame_{(iid+1):04d}.jpg")
+-                        image = cv2.imread(cpath_img)        
+-                        undistorted_image, new_cam_intr = undistort_exocam(image, I, D)
+-
+-                        saved_cam_intr = np.array(camera_json[camera_key]['camera_intrinsics'])
+-                        saved_cam_coeff = np.array(camera_json[camera_key]['distortion_coeffs'])
+-                        assert np.fabs(new_cam_intr-saved_cam_intr).max()<1e-4, np.fabs(new_cam_intr-saved_cam_intr)
+-                        assert np.fabs(D-saved_cam_coeff).max()<1e-4, np.fabs(D-saved_cam_coeff)
++                    extraction_start, extraction_end = selected_frame_bounds(
++                        frame_with_pose[0],
++                        frame_with_pose[-1] + 1,
++                        self.start_frame,
++                        self.end_frame_exclusive,
++                    )
++                    expected_paths = [
++                        os.path.join(
++                            dir_to_save,
++                            f"frame_{frame:04d}.jpg",
++                        )
++                        for frame in range(extraction_start, extraction_end)
++                    ]
++                    if os.path.exists(dir_to_save):
++                        missing_paths = [
++                            path for path in expected_paths if not os.path.isfile(path)
++                        ]
++                        if missing_paths:
++                            raise RuntimeError(
++                                f"incomplete frame directory {dir_to_save}: "
++                                f"{len(missing_paths)} files are missing"
++                            )
++                        print("pass complete", dir_to_save)
++                        continue
+ 
+-                        cv2.imwrite(f"{dir_to_save}/frame_{iid:04d}.jpg", undistorted_image)
++                    os.makedirs(dir_to_save, exist_ok=True)
+ 
+-                    subprocess.run(["rm", "-rf", local_dir])
++                    with tempfile.TemporaryDirectory(
++                        prefix="egoexo_frames_",
++                        dir=self.root_undistorted_images,
++                    ) as local_dir:
++                        convert_video_to_images(
++                            local_path,
++                            local_dir,
++                            30,
++                            extraction_start,
++                            extraction_end,
++                        )
++
++                        for iid in tqdm(
++                            range(extraction_start, extraction_end)
++                        ):
++                            local_index = local_frame_number(
++                                iid,
++                                extraction_start,
++                            )
++                            cpath_img = os.path.join(
++                                local_dir,
++                                f"frame_{local_index:06d}.jpg",
++                            )
++                            image = cv2.imread(cpath_img)
++                            if image is None:
++                                raise FileNotFoundError(
++                                    f"failed to decode extracted frame: {cpath_img}"
++                                )
++                            undistorted_image, new_cam_intr = undistort_exocam(
++                                image,
++                                I,
++                                D,
++                            )
++
++                            saved_cam_intr = np.array(
++                                camera_json[camera_key]['camera_intrinsics']
++                            )
++                            saved_cam_coeff = np.array(
++                                camera_json[camera_key]['distortion_coeffs']
++                            )
++                            assert np.fabs(
++                                new_cam_intr-saved_cam_intr
++                            ).max()<1e-4, np.fabs(
++                                new_cam_intr-saved_cam_intr
++                            )
++                            assert np.fabs(
++                                D-saved_cam_coeff
++                            ).max()<1e-4, np.fabs(D-saved_cam_coeff)
++
++                            if not cv2.imwrite(
++                                f"{dir_to_save}/frame_{iid:04d}.jpg",
++                                undistorted_image,
++                            ):
++                                raise OSError(
++                                    f"failed to write undistorted frame for {iid}"
++                                )
+ 
+     
+ 
+@@ -295,7 +398,14 @@ class EgoExo(BaseDataset):
+             frame_with_pose.sort()
+             #logger.info(f"Loading: {take_name}_{cam_key}: from frame #{frame_with_pose[0]} to {frame_with_pose[-1]}")
+ 
+-            for image_id in tqdm(range(frame_with_pose[0], frame_with_pose[-1]+1)):
++            frame_start, frame_end = selected_frame_bounds(
++                frame_with_pose[0],
++                frame_with_pose[-1] + 1,
++                self.start_frame,
++                self.end_frame_exclusive,
++            )
++
++            for image_id in tqdm(range(frame_start, frame_end)):
+                 image_path = os.path.join(self.root_undistorted_images, take_name, cam_key, f"frame_{image_id:04d}.jpg")
+                 
+                 joints3d_arr = np.zeros((self.joint_set["joint_num"],3))-1.
+@@ -436,12 +546,24 @@ def load_csv_to_df(filepath: str) -> pd.DataFrame:
+         return pd.read_csv(csv_file)
+ 
+ 
+-def convert_video_to_images(path_video, dir_images, fps):
++def convert_video_to_images(
++    path_video,
++    dir_images,
++    fps,
++    start_frame=None,
++    end_frame_exclusive=None,
++):
+     if not os.path.exists(dir_images):
+         os.makedirs(dir_images)
+-        
+-    command = [ "ffmpeg",  "-i", path_video, "-vf", f"fps={fps}",  f"{dir_images}/frame_%04d.jpg"]
+-    subprocess.run(command)
++
++    command = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
++    if start_frame is not None:
++        command.extend(["-ss", f"{start_frame / fps:.9f}"])
++    command.extend(["-i", path_video, "-vf", f"fps={fps}"])
++    if start_frame is not None and end_frame_exclusive is not None:
++        command.extend(["-frames:v", str(end_frame_exclusive - start_frame)])
++    command.extend(["-start_number", "1", f"{dir_images}/frame_%06d.jpg"])
++    subprocess.run(command, check=True)
+ 
+ 
+ def undistort_exocam(image, intrinsics, distortion_coeffs, dimension=(3840, 2160)):
+@@ -506,4 +628,4 @@ def get_distortion_and_intrinsics(_raw_camera):
+             _raw_camera["intrinsics_7"],
+         ]
+     )
+-    return distortion_coeffs, intrinsics
+\ No newline at end of file
++    return distortion_coeffs, intrinsics
+diff --git a/dataset/EgoExo/selection.py b/dataset/EgoExo/selection.py
+new file mode 100644
+index 0000000..201984b
+--- /dev/null
++++ b/dataset/EgoExo/selection.py
+@@ -0,0 +1,98 @@
++"""Frame and take filtering helpers for a selected Ego-Exo4D stream."""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++from typing import Iterable
++
++
++FRAME_PATTERN = re.compile(r"frame_(\d+)\.jpg$")
++
++
++def validate_frame_window(
++    start_frame: int | None,
++    end_frame_exclusive: int | None,
++) -> None:
++    """Validate optional half-open frame bounds."""
++    for name, value in (
++        ("start_frame", start_frame),
++        ("end_frame_exclusive", end_frame_exclusive),
++    ):
++        if value is not None and (type(value) is not int or value < 0):
++            raise ValueError(f"{name} must be a non-negative integer or None")
++    if (
++        start_frame is not None
++        and end_frame_exclusive is not None
++        and end_frame_exclusive <= start_frame
++    ):
++        raise ValueError("end_frame_exclusive must exceed start_frame")
++
++
++def selected_frame_bounds(
++    available_start: int,
++    available_end_exclusive: int,
++    requested_start: int | None,
++    requested_end_exclusive: int | None,
++) -> tuple[int, int]:
++    """Intersect available and requested half-open frame ranges."""
++    validate_frame_window(requested_start, requested_end_exclusive)
++    if available_end_exclusive <= available_start:
++        raise ValueError("available frame range is empty")
++    start = max(
++        available_start,
++        requested_start if requested_start is not None else available_start,
++    )
++    end = min(
++        available_end_exclusive,
++        requested_end_exclusive
++        if requested_end_exclusive is not None
++        else available_end_exclusive,
++    )
++    if end <= start:
++        raise ValueError("requested frame interval does not overlap the source")
++    return start, end
++
++
++def select_requested_takes(
++    metadata: dict[str, dict],
++    requested_take_uids: Iterable[str],
++) -> dict[str, dict]:
++    """Restrict take metadata and fail when any requested take is absent."""
++    requested = list(dict.fromkeys(str(uid) for uid in requested_take_uids))
++    if not requested:
++        return metadata
++    requested_set = set(requested)
++    missing = requested_set - set(metadata)
++    if missing:
++        raise ValueError(f"requested takes are unavailable: {sorted(missing)}")
++    return {uid: metadata[uid] for uid in requested if uid in metadata}
++
++
++def frame_number_from_path(path: str | Path) -> int:
++    """Parse the global frame number from a frame_XXXX.jpg path."""
++    match = FRAME_PATTERN.search(str(path))
++    if match is None:
++        raise ValueError(f"cannot parse frame number from {path}")
++    return int(match.group(1))
++
++
++def filter_frame_paths(
++    paths: Iterable[str | Path],
++    start_frame: int,
++    end_frame_exclusive: int,
++) -> list[str | Path]:
++    """Keep paths whose decoded frame number lies in a half-open interval."""
++    validate_frame_window(start_frame, end_frame_exclusive)
++    return [
++        path
++        for path in paths
++        if start_frame <= frame_number_from_path(path) < end_frame_exclusive
++    ]
++
++
++def local_frame_number(global_frame: int, extraction_start: int) -> int:
++    """Map a global source frame to a one-based temporary extraction index."""
++    if global_frame < extraction_start:
++        raise ValueError("global_frame precedes extraction_start")
++    return global_frame - extraction_start + 1
+diff --git a/utils/cfg.py b/utils/cfg.py
+index 49ff956..e823f46 100644
+--- a/utils/cfg.py
++++ b/utils/cfg.py
+@@ -1,10 +1,10 @@
+ from easydict import EasyDict as edict
+ import os
+ import os.path as osp
+-import shutil
+ 
+ import yaml
+ import datetime
++import re
+ 
+ import numpy as np
+ import argparse
+@@ -12,6 +12,17 @@ import argparse
+ 
+ PATH_ASSETS = './assets/'
+ 
++
++def _validate_run_id(run_id):
++    """Validate a caller-supplied run identifier before using it as a path."""
++    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id):
++        raise ValueError(
++            "OTTPA_RUN_ID must contain 1-128 ASCII letters, digits, dots, "
++            "underscores, or hyphens and must start with a letter or digit"
++        )
++    return run_id
++
++
+ def get_args_parser():
+     parser = argparse.ArgumentParser(description='Optimal Args',
+                                      add_help=True,
+@@ -31,13 +42,6 @@ def get_args_parser():
+     return parser.parse_args()
+ 
+ 
+-def init_dirs(dir_list):
+-    for dir in dir_list:
+-        if os.path.exists(dir) and os.path.isdir(dir):
+-            shutil.rmtree(dir)
+-        os.mkdir(dir)
+-
+-
+ def _update_dict(k, v):
+     for vk, vv in v.items():
+         if vk in cfg[k]:
+@@ -76,6 +80,9 @@ JST = datetime.timezone(datetime.timedelta(hours=9))
+ save_folder = 'exp_' + str(datetime.datetime.now(tz=JST))[5:-13]
+ save_folder = save_folder.replace(" ", "_")
+ save_folder = save_folder.replace(":", "_")
++run_id = os.environ.get("OTTPA_RUN_ID")
++if run_id:
++    save_folder = _validate_run_id(run_id)
+ save_folder_path = os.path.join(cfg.root_dir, 'exp', save_folder)
+ 
+ cfg.output_dir = save_folder_path
+@@ -97,6 +104,9 @@ cfg.DATASET.load_full = True
+ cfg.DATASET.online_batch_size = 160
+ cfg.DATASET.cam_keys=['cam00']
+ cfg.DATASET.participant_uid=161
++cfg.DATASET.take_uids = []
++cfg.DATASET.start_frame = None
++cfg.DATASET.end_frame_exclusive = None
+ cfg.DATASET.dir_root = ''
+ cfg.DATASET.dir_misc = ''
+ cfg.DATASET.dir_lmdb = ''
+@@ -193,10 +203,13 @@ cfg.CAMERA.camera_3d_size = 2.5
+ 
+ 
+ def init_dirs(dir_list):
++    """Create output directories and refuse to reuse existing paths.
++
++    Successful run artifacts must never be deleted or overwritten implicitly.
++    Each required directory must therefore be absent before creation.
++    """
+     for dir in dir_list:
+-        if os.path.exists(dir) and os.path.isdir(dir):
+-            shutil.rmtree(dir)
+-        os.mkdir(dir)
++        os.makedirs(dir, exist_ok=False)
+ 
+ 
+ def _update_dict(k, v):
