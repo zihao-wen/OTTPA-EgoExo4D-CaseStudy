@@ -256,15 +256,7 @@ OTTPA-EgoExo4D-CaseStudy/
 
 ## Quick Start
 
-### Prerequisites
-
-- NVIDIA GPU;
-- Python 3.10;
-- micromamba or conda;
-- licensed Ego-Exo4D, SMPL, and OTTPA model assets;
-- at least 10 GiB of free data-disk space.
-
-### 1. Clone
+> Licensed Ego-Exo4D, SMPL, and OTTPA assets are required and are not included in this repository.
 
 ```bash
 git clone https://github.com/zihao-wen/OTTPA-EgoExo4D-CaseStudy.git
@@ -276,74 +268,21 @@ git -C vendor/OTTPA checkout f1655073857299c1519acb74a48fab0e53923667
 for patch in "$PWD"/patches/*.patch; do
   git -C vendor/OTTPA apply "$patch"
 done
-```
 
-### 2. Environment
-
-```bash
-micromamba create -y \
-  -p envs/ottpa \
-  -f vendor/OTTPA/environment.yml
-
-# Equivalent conda command:
-# conda env create -p envs/ottpa -f vendor/OTTPA/environment.yml
-
+micromamba create -y -p envs/ottpa -f vendor/OTTPA/environment.yml
 export PATH="$PWD/envs/ottpa/bin:$PATH"
 python -m pip install -r requirements/rendering.txt
-```
 
-### 3. Model Assets
-
-```text
-assets/
-├── human_models/
-│   ├── J_regressor_h36m_smpl.npy
-│   ├── smpl_mean_params.npz
-│   └── smpl/
-│       ├── SMPL_FEMALE.pkl
-│       ├── SMPL_MALE.pkl
-│       └── SMPL_NEUTRAL.pkl
-├── pose_prior/
-│   └── gmm_08.pkl
-└── pretrained_models/
-    ├── hmr_basemodel.pt
-    ├── motionnet.pth
-    └── motionnet_stats/
-        ├── mean.pt
-        └── std.pt
-```
-
-```bash
+# Place licensed assets under assets/ and selected data under data/EgoExo/.
+mkdir -p outputs/p1
 python scripts/check_assets.py --asset-root assets
-```
+python scripts/check_dataset_access.py --data-root data/EgoExo --detector openpose
+python scripts/validate_selection.py configs/dataset_selection.yaml
+python scripts/validate_egoexo_loader.py \
+  --config configs/selected_stream.yaml \
+  --frame-manifest outputs/p1/frame_manifest.csv \
+  --summary-json outputs/p1/loader-summary.json
 
-### 4. Data Layout
-
-```text
-data/EgoExo/
-├── takes.json
-├── annotations/ego_pose/
-├── misc/
-│   ├── openpose/
-│   └── washed_trainval.txt
-└── takes/
-    └── <selected take root>/
-        ├── frame_aligned_videos/
-        └── trajectory/gopro_calibs.csv
-```
-
-```bash
-python scripts/check_dataset_access.py \
-  --data-root data/EgoExo \
-  --detector openpose
-
-python scripts/validate_selection.py \
-  configs/dataset_selection.yaml
-```
-
-### 5. LMDB
-
-```bash
 python vendor/OTTPA/convert_to_lmdb.py \
   --cfg configs/selected_stream.yaml \
   --participant_uid 320
@@ -352,94 +291,68 @@ python scripts/build_lmdb_parallel.py \
   --images-root data/EgoExo/lmdb/undistorted_images \
   --component-root cache/lmdb_components/uid320_cam03 \
   --output-lmdb data/EgoExo/lmdb/lmdb_320 \
-  --camera cam03 \
-  --workers 5 \
+  --camera cam03 --workers 5 \
   --report-json outputs/lmdb-build.json
 
 python scripts/check_lmdb_batch.py \
   --config configs/selected_stream.yaml \
   --output-json outputs/lmdb-batch-smoke.json
-```
 
-### 6. Inference
-
-Frozen baseline:
-
-```bash
+# Frozen baseline
 OTTPA_RUN_ID=baseline-uid320-cam03 \
 python scripts/run_frozen_baseline.py \
-  --gpu 0 \
-  --cfg configs/selected_stream.yaml \
-  --participant_uid 320
-```
+  --gpu 0 --cfg configs/selected_stream.yaml --participant_uid 320
 
-Full OTTPA:
-
-```bash
+# Full OTTPA
 OTTPA_RUN_ID=ottpa-uid320-cam03 \
 python vendor/OTTPA/adapt.py \
-  --gpu 0 \
-  --cfg configs/selected_stream.yaml \
-  --participant_uid 320
-```
+  --gpu 0 --cfg configs/selected_stream.yaml --participant_uid 320
 
-Per-block reset:
-
-```bash
+# w/o Continuous Adaptation
 OTTPA_RESET_EACH_BLOCK=1 \
 OTTPA_RUN_ID=ottpa-reset-uid320-cam03 \
 python vendor/OTTPA/adapt.py \
-  --gpu 0 \
-  --cfg configs/selected_stream.yaml \
-  --participant_uid 320
-```
+  --gpu 0 --cfg configs/selected_stream.yaml --participant_uid 320
 
-No motion discretization:
-
-```bash
+# w/o Motion Discretization
 OTTPA_DISABLE_MOTION_DISCRETIZATION=1 \
 OTTPA_RUN_ID=ottpa-no-md-uid320-cam03 \
 python vendor/OTTPA/adapt.py \
-  --gpu 0 \
-  --cfg configs/selected_stream.yaml \
-  --participant_uid 320
-```
+  --gpu 0 --cfg configs/selected_stream.yaml --participant_uid 320
 
-### 7. Compare
+MANIFEST=outputs/p1/frame_manifest.csv
+RUN_DIR=outputs/runs/uid320-cam03
+mkdir -p "$RUN_DIR/reference_no_continuous" "$RUN_DIR/no_motion" "$RUN_DIR/adapted"
 
-```bash
+python scripts/export_adapted_metrics.py \
+  vendor/OTTPA/exp/ottpa-reset-uid320-cam03/results \
+  --frame-manifest "$MANIFEST" \
+  --output-csv "$RUN_DIR/reference_no_continuous/metrics_per_frame.csv"
+
+python scripts/export_adapted_metrics.py \
+  vendor/OTTPA/exp/ottpa-no-md-uid320-cam03/results \
+  --frame-manifest "$MANIFEST" \
+  --output-csv "$RUN_DIR/no_motion/metrics_per_frame.csv"
+
+python scripts/export_adapted_metrics.py \
+  vendor/OTTPA/exp/ottpa-uid320-cam03/results \
+  --frame-manifest "$MANIFEST" \
+  --output-csv "$RUN_DIR/adapted/metrics_per_frame.csv"
+
 RESULT_DIR=experiments/egoexo4d_basketball_uid320_cam03
 
 python scripts/compare_three_methods.py \
-  <reference-metrics.csv> \
-  <no-motion-metrics.csv> \
-  <ours-metrics.csv> \
+  "$RUN_DIR/reference_no_continuous/metrics_per_frame.csv" \
+  "$RUN_DIR/no_motion/metrics_per_frame.csv" \
+  "$RUN_DIR/adapted/metrics_per_frame.csv" \
   --output-json "$RESULT_DIR/results/comparison/ablation_summary.json" \
   --output-blocks "$RESULT_DIR/results/comparison/ablation_blocks.csv"
 
 python scripts/plot_progress_comparison.py \
-  <reference-metrics.csv> \
-  <no-motion-metrics.csv> \
-  <ours-metrics.csv> \
+  "$RUN_DIR/reference_no_continuous/metrics_per_frame.csv" \
+  "$RUN_DIR/no_motion/metrics_per_frame.csv" \
+  "$RUN_DIR/adapted/metrics_per_frame.csv" \
   --output-png "$RESULT_DIR/visualizations/progress_comparison.png"
-```
-
-### 8. Render
-
-```bash
-RESULT_DIR=experiments/egoexo4d_basketball_uid320_cam03
-
-python scripts/render_result_video.py \
-  --reference-npz <reference-predictions.npz> \
-  --adapted-npz <adapted-predictions.npz> \
-  --reference-csv <reference-metrics.csv> \
-  --adapted-csv <adapted-metrics.csv> \
-  --no-motion-csv <no-motion-metrics.csv> \
-  --output "$RESULT_DIR/videos/comparison_3d_demo_60s.mp4" \
-  --report-json "$RESULT_DIR/videos/comparison_3d_demo_60s.json" \
-  --frame-step 2 \
-  --output-fps 15 \
-  --gpu 0
 ```
 
 ---
